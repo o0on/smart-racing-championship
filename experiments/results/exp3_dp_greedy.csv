@@ -1,0 +1,5 @@
+Test_Case,Items,Budget,DP_Value,Greedy_Value,Greedy_Suboptimal,Exhaustive_Matches_DP,DP_States,DP_Time_ms,Greedy_Time_ms,DP_Selected,Greedy_Selected
+PDF Example,3,10,48.0,30.0,True,True,33,0.04131400010010111,0.019503000203258125,"['B', 'C']",['A']
+Suboptimal 1,3,20,180.0,100.0,True,True,63,0.040092000062941224,0.010874000054172939,"['Y', 'Z']","['X', 'Y']"
+Suboptimal 2,4,12,69.0,65.0,True,True,52,0.032556000178374234,0.009520000048723887,"['P2', 'P3', 'P4']","['P1', 'P2']"
+Scaled Instance,15,25,109.0,109.0,False,True,390,0.2170389998354949,0.019608000002335757,"['Item_0', 'Item_1', 'Item_7', 'Item_8', 'Item_9', 'Item_10', 'Item_11', 'Item_12', 'Item_14']","['Item_14', 'Item_7', 'Item_0', 'Item_8', 'Item_9', 'Item_1', 'Item_10', 'Item_11', 'Item_12']"
