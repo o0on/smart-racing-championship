@@ -6,26 +6,29 @@ Displays real-time operation counters (expanded vertices, relaxed edges, heap op
 """
 
 import pygame
-from typing import Callable, List, Optional, Tuple, Set
+from typing import Callable, List, Optional, Tuple, Set, Dict, Any
 from src.core.graph import TrackGraph
 from src.core.cost import COST_PRESETS, calculate_edge_cost, get_min_cost_per_distance
 from src.algorithms.resource_planning import PickupItem, knapsack_dp
 from src.algorithms.sorting import merge_sort, quick_sort, heap_sort, ChampionshipEntry
 from src.ui.renderer import TrackRenderer
+from src.ui.theme import PixelUI
 
 
 class AlgorithmLabScreen:
-    def __init__(self, 
-                 graph: TrackGraph, 
-                 renderer: TrackRenderer, 
+    def __init__(self,
+                 graph: TrackGraph,
+                 renderer: TrackRenderer,
                  on_back: Callable[[], None],
-                 font: pygame.font.Font,
-                 small_font: pygame.font.Font):
+                 font,
+                 small_font,
+                 ui: Optional[PixelUI] = None):
         self.graph = graph
         self.renderer = renderer
         self.on_back = on_back
-        self.font = font
-        self.small_font = small_font
+        self.ui = ui if ui is not None else PixelUI()
+        self.font = self.ui.font if font is None else font
+        self.small_font = self.ui.small_font if small_font is None else small_font
 
         self.algos = ["Dijkstra", "A*", "BFS", "DFS", "Knapsack DP", "Sorting"]
         self.current_algo_idx = 0
@@ -166,6 +169,68 @@ class AlgorithmLabScreen:
                         parent[v] = u
                         queue.append(v)
 
+        elif algo_name == "DFS":
+            visited: Set[int] = set()
+            on_stack: Set[int] = set()
+            parent: Dict[int, int] = {}
+            visited_count = 0
+            examined_count = 0
+            cycles_found = 0
+
+            self.steps.append({
+                "u": self.start_node,
+                "visited": set(),
+                "path": [self.start_node],
+                "expanded": 0,
+                "relaxed": 0,
+                "msg": f"DFS initialized at start node {self.start_node}"
+            })
+
+            def _dfs_trace(u: int) -> None:
+                nonlocal visited_count, examined_count, cycles_found
+                visited.add(u)
+                on_stack.add(u)
+                visited_count += 1
+
+                curr = u
+                path_to_u = []
+                while curr in parent:
+                    path_to_u.append(curr)
+                    curr = parent[curr]
+                path_to_u.append(self.start_node)
+                path_to_u.reverse()
+
+                self.steps.append({
+                    "u": u,
+                    "visited": set(visited),
+                    "path": path_to_u,
+                    "expanded": visited_count,
+                    "relaxed": examined_count,
+                    "msg": f"DFS discovered vertex {u} (depth {len(path_to_u) - 1})"
+                })
+
+                for v, edge in self.graph.get_outgoing_edges(u, include_blocked=False):
+                    examined_count += 1
+                    if not edge.directed and parent.get(u) == v:
+                        continue
+                    if v in on_stack:
+                        cycles_found += 1
+                        self.steps.append({
+                            "u": u,
+                            "visited": set(visited),
+                            "path": path_to_u + [v],
+                            "expanded": visited_count,
+                            "relaxed": examined_count,
+                            "msg": f"DFS detected back-edge cycle {u} -> {v} (cycles: {cycles_found})"
+                        })
+                    elif v not in visited:
+                        parent[v] = u
+                        _dfs_trace(v)
+
+                on_stack.remove(u)
+
+            _dfs_trace(self.start_node)
+
         elif algo_name == "Knapsack DP":
             # Demonstration of Section 5.3 0/1 knapsack table build
             items = [
@@ -200,6 +265,24 @@ class AlgorithmLabScreen:
                 "msg": f"Merge Sort complete: {stats.comparisons} comparisons. Ranked: {[e.racerName for e in sorted_entries]}"
             })
 
+    def _toolbar_rects(self):
+        x = 18
+        y, h = 16, 44
+        specs = [
+            ("BACK", "arrow_left", 112),
+            (f"{self.algos[self.current_algo_idx]} [TAB]", "swap", 210),
+            ("PREV", "arrow_left", 114),
+            ("NEXT [N]", "fast_forward", 130),
+            ("PAUSE" if self.is_auto_playing else "PLAY", "pause" if self.is_auto_playing else "play", 120),
+            ("RESET", "undo", 120),
+        ]
+        rects = []
+        for lbl, icon, min_w in specs:
+            w = self.ui.measure_button_width(lbl, self.font, icon, min_width=min_w, pad_x=34)
+            rects.append(pygame.Rect(x, y, w, h))
+            x += w + 10
+        return tuple(rects)
+
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
@@ -217,19 +300,27 @@ class AlgorithmLabScreen:
                 self.is_auto_playing = not self.is_auto_playing
             elif event.key == pygame.K_r:
                 self.step_index = 0
+                self.is_auto_playing = False
 
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             mx, my = event.pos
-            if pygame.Rect(30, 20, 100, 36).collidepoint(mx, my):
+            back_r, algo_r, prev_r, next_r, play_r, reset_r = self._toolbar_rects()
+            if back_r.collidepoint(mx, my):
                 self.on_back()
-            elif pygame.Rect(150, 20, 160, 36).collidepoint(mx, my):
+            elif algo_r.collidepoint(mx, my):
                 self.current_algo_idx = (self.current_algo_idx + 1) % len(self.algos)
                 self.prepare_algorithm_steps()
-            elif pygame.Rect(330, 20, 110, 36).collidepoint(mx, my):
+            elif prev_r.collidepoint(mx, my):
+                if self.step_index > 0:
+                    self.step_index -= 1
+            elif next_r.collidepoint(mx, my):
                 if self.step_index < len(self.steps) - 1:
                     self.step_index += 1
-            elif pygame.Rect(460, 20, 110, 36).collidepoint(mx, my):
+            elif play_r.collidepoint(mx, my):
                 self.is_auto_playing = not self.is_auto_playing
+            elif reset_r.collidepoint(mx, my):
+                self.step_index = 0
+                self.is_auto_playing = False
 
     def update(self, dt: float) -> None:
         if self.is_auto_playing:
@@ -243,14 +334,15 @@ class AlgorithmLabScreen:
 
     def render(self, surface: pygame.Surface) -> None:
         surface.fill((16, 20, 26))
+        sw, sh = surface.get_size()
+        mx, my = pygame.mouse.get_pos()
 
         curr_step = self.steps[self.step_index] if self.steps else {}
         highlight_path = curr_step.get("path", [])
 
-        # Render track graph with current path
         self.renderer.draw_graph(
-            surface, self.graph, 
-            highlight_path=highlight_path, 
+            surface, self.graph,
+            highlight_path=highlight_path,
             highlight_color=(0, 255, 180)
         )
 
@@ -258,30 +350,36 @@ class AlgorithmLabScreen:
         for v_id in curr_step.get("visited", set()):
             v = self.graph.vertices.get(v_id)
             if v:
-                pygame.draw.circle(surface, (0, 220, 255), (int(v.x), int(v.y)), 16, 3)
+                sx, sy = self.renderer.world_to_screen(v.x, v.y, sw, sh)
+                pygame.draw.circle(surface, (0, 220, 255), (int(sx), int(sy)), 18, 3)
 
-        # Top Navigation Buttons
-        pygame.draw.rect(surface, (40, 50, 70), (30, 20, 100, 36), border_radius=6)
-        surface.blit(self.font.render("< BACK", True, (255, 255, 255)), (48, 26))
-
-        algo_label = f"ALGO: {self.algos[self.current_algo_idx]} (TAB)"
-        pygame.draw.rect(surface, (30, 70, 110), (150, 20, 220, 36), border_radius=6)
-        surface.blit(self.font.render(algo_label, True, (255, 255, 255)), (165, 26))
-
-        pygame.draw.rect(surface, (40, 50, 70), (390, 20, 110, 36), border_radius=6)
-        surface.blit(self.font.render("NEXT (N)", True, (255, 255, 255)), (405, 26))
-
-        play_txt = "PAUSE" if self.is_auto_playing else "AUTO-PLAY"
-        pygame.draw.rect(surface, (40, 100, 70) if self.is_auto_playing else (40, 50, 70), (520, 20, 130, 36), border_radius=6)
-        surface.blit(self.font.render(play_txt, True, (255, 255, 255)), (535, 26))
+        # Top Pixel Toolbar
+        back_r, algo_r, prev_r, next_r, play_r, reset_r = self._toolbar_rects()
+        self.ui.draw_button(surface, back_r, "BACK", self.font, theme="crimson",
+                            state="hover" if back_r.collidepoint(mx, my) else "normal", icon="arrow_left")
+        self.ui.draw_button(surface, algo_r, f"{self.algos[self.current_algo_idx]} [TAB]", self.font, theme="dark",
+                            state="hover" if algo_r.collidepoint(mx, my) else "normal", icon="swap")
+        self.ui.draw_button(surface, prev_r, "PREV", self.font, theme="stone",
+                            state="hover" if prev_r.collidepoint(mx, my) else "normal", icon="arrow_left")
+        self.ui.draw_button(surface, next_r, "NEXT [N]", self.font, theme="stone",
+                            state="hover" if next_r.collidepoint(mx, my) else "normal", icon="fast_forward")
+        self.ui.draw_button(
+            surface, play_r,
+            "PAUSE" if self.is_auto_playing else "PLAY",
+            self.font,
+            theme="gold" if self.is_auto_playing else "wood",
+            state="hover" if play_r.collidepoint(mx, my) else "normal",
+            icon="pause" if self.is_auto_playing else "play"
+        )
+        self.ui.draw_button(surface, reset_r, "RESET", self.font, theme="stone",
+                            state="hover" if reset_r.collidepoint(mx, my) else "normal", icon="undo")
 
         # Bottom Inspector Panel
-        info_panel = pygame.Rect(30, surface.get_height() - 110, surface.get_width() - 60, 90)
-        pygame.draw.rect(surface, (22, 28, 38), info_panel, border_radius=8)
-        pygame.draw.rect(surface, (45, 60, 85), info_panel, width=2, border_radius=8)
+        info_panel = pygame.Rect(18, sh - 110, sw - 36, 92)
+        self.ui.draw_panel(surface, info_panel, theme="dark")
 
-        step_info = f"Step {self.step_index + 1} / {len(self.steps)} | Expanded/Visited: {curr_step.get('expanded', 0)} | Relaxed/Examined: {curr_step.get('relaxed', 0)}"
-        surface.blit(self.font.render(step_info, True, (0, 230, 255)), (info_panel.x + 20, info_panel.y + 12))
+        step_info = f"Step {self.step_index + 1} / {len(self.steps)}   |   Expanded / Visited: {curr_step.get('expanded', 0)}   |   Relaxed / Examined: {curr_step.get('relaxed', 0)}"
+        surface.blit(self.font.render(step_info, False, (247, 214, 90)), (info_panel.x + 20, info_panel.y + 18))
 
         msg = curr_step.get("msg", "")
-        surface.blit(self.font.render(msg, True, (230, 230, 230)), (info_panel.x + 20, info_panel.y + 45))
+        surface.blit(self.font.render(msg, False, (235, 240, 248)), (info_panel.x + 20, info_panel.y + 50))

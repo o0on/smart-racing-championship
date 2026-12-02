@@ -59,6 +59,14 @@ class RaceEngine:
             state.path_index = 0
             self.states[r.id] = state
 
+    def get_occupied_edge_ids(self) -> set[int]:
+        """Returns IDs of edges currently being traversed by active (non-finished, non-DNF) racers."""
+        return {
+            s.current_edge_id
+            for s in self.states.values()
+            if not s.racer.isFinished and not s.racer.isDNF and s.current_edge_id is not None and s.progress_on_edge > 0.0
+        }
+
     def update(self, dt: float) -> None:
         """
         Advances the simulation by dt seconds.
@@ -71,7 +79,11 @@ class RaceEngine:
         self.sim_time += dt
 
         # 1. Process due events from Min-Heap
-        route_changed = self.event_queue.process_due_events(self.sim_time, self.graph)
+        route_changed = self.event_queue.process_due_events(
+            self.sim_time,
+            self.graph,
+            occupied_edge_ids=self.get_occupied_edge_ids(),
+        )
         if route_changed:
             # Recompute routes for racers whose upcoming planned edges are blocked
             for s in self.states.values():
@@ -151,10 +163,13 @@ class RaceEngine:
 
         s.current_edge_id = edge.id
 
-        # Calculate speed (base 120 units/sec)
-        base_speed = 120.0
-        diff_factor = 1.0 - 0.05 * (edge.effective_difficulty - 1)
+        # Calculate edge traversal speed directly from edge.distance / edge.baseTime
+        # (Section 3.1: baseTime is estimated travel time at normal speed)
+        nominal_speed = edge.distance / max(0.1, edge.baseTime)
+        extra_diff = max(0, edge.effective_difficulty - edge.difficulty)
+        oil_penalty = max(0.4, 1.0 - 0.12 * extra_diff)
         speed_cap = edge.speed_cap_multiplier
+        sim_speed_scale = 1.4
 
         nitro_mult = 1.0
         fuel_mult = 1.0
@@ -169,7 +184,7 @@ class RaceEngine:
             nitro_mult = 1.5
             fuel_mult = 2.0
 
-        effective_speed = base_speed * diff_factor * speed_cap * nitro_mult
+        effective_speed = nominal_speed * oil_penalty * speed_cap * nitro_mult * sim_speed_scale
         edge_length = max(1.0, edge.distance)
 
         # Advance along edge
@@ -191,6 +206,7 @@ class RaceEngine:
         # Check if arrived at vertex v
         if s.progress_on_edge >= 1.0:
             s.progress_on_edge = 0.0
+            s.current_edge_id = None
             s.path_index += 1
             r.currentVertex = v_id
             r.pathHistory.append(v_id)
@@ -235,6 +251,44 @@ class RaceEngine:
                 if r.lap >= self.total_laps:
                     r.isFinished = True
                     self.finish_order.append(r)
+
+        # If fuel dropped below 35% and no active fuel station is ahead on the planned path, detour now
+        if not r.isFinished and not r.isDNF and r.fuel < 35.0:
+            upcoming = s.planned_path[s.path_index:]
+            has_station_ahead = any(
+                self.graph.vertices[vid].type == VertexType.FUEL_STATION and self.graph.vertices[vid].active
+                for vid in upcoming
+            )
+            if not has_station_ahead:
+                detour = OpponentController.plan_next_route(r, self.graph)
+                if detour and len(detour) > 1:
+                    s.planned_path = detour
+                    s.path_index = 0
+
+    def replan_racer(self, racer_id: int, force_refuel: bool = False) -> None:
+        """Recomputes upcoming route from the racer's next vertex when strategy/preset changes."""
+        if racer_id not in self.states:
+            return
+        s = self.states[racer_id]
+        r = s.racer
+        if r.isFinished or r.isDNF:
+            return
+        if s.progress_on_edge > 0 and s.path_index + 1 < len(s.planned_path):
+            # Keep current in-progress edge, replan from next arrival vertex
+            u_cur = s.planned_path[s.path_index]
+            v_next = s.planned_path[s.path_index + 1]
+            saved_v = r.currentVertex
+            r.currentVertex = v_next
+            tail = OpponentController.plan_next_route(r, self.graph, force_refuel=force_refuel)
+            r.currentVertex = saved_v
+            if tail:
+                s.planned_path = [u_cur] + tail
+                s.path_index = 0
+        else:
+            new_path = OpponentController.plan_next_route(r, self.graph, force_refuel=force_refuel)
+            if new_path:
+                s.planned_path = new_path
+                s.path_index = 0
 
     def trigger_nitro(self, racer_id: int) -> bool:
         """Manually triggers nitro for a racer (e.g. human player)."""

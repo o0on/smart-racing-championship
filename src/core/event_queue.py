@@ -78,16 +78,19 @@ class EventQueue:
                 break
         return due
 
-    def apply_event(self, ev: Event, graph: TrackGraph) -> bool:
+    def apply_event(self, ev: Event, graph: TrackGraph, occupied_edge_ids: set[int] | None = None) -> bool:
         """
         Applies a single event's state modification to the track graph.
         Schedules deterministic expiry events for temporary effects if duration > 0.
         Returns True if a graph topology or routing-critical cost changed (requiring route recalculation).
+        If `occupied_edge_ids` is provided, refuses to block an edge currently occupied by a racer.
         """
         route_changed = False
         target_id = ev.targetEdgeOrVertex
 
         if ev.type == EventType.ROAD_BLOCKAGE:
+            if occupied_edge_ids and target_id in occupied_edge_ids:
+                return False
             edge = graph.get_edge(target_id)
             if edge and edge.status != EdgeStatus.BLOCKED:
                 edge.status = EdgeStatus.BLOCKED
@@ -111,6 +114,8 @@ class EventQueue:
         elif ev.type == EventType.SHORTCUT_TOGGLE:
             edge = graph.get_edge(target_id)
             if edge:
+                if edge.status == EdgeStatus.OPEN and occupied_edge_ids and target_id in occupied_edge_ids:
+                    return False
                 edge.status = EdgeStatus.BLOCKED if edge.status == EdgeStatus.OPEN else EdgeStatus.OPEN
                 route_changed = True
 
@@ -196,7 +201,7 @@ class EventQueue:
 
         return route_changed
 
-    def process_due_events(self, current_time: float, graph: TrackGraph) -> bool:
+    def process_due_events(self, current_time: float, graph: TrackGraph, occupied_edge_ids: set[int] | None = None) -> bool:
         """
         Pops all due events, applies them in strict heap order, and returns
         True if any route-affecting topology/cost changes occurred.
@@ -204,7 +209,7 @@ class EventQueue:
         due_events = self.pop_due_events(current_time)
         any_route_changed = False
         for ev in due_events:
-            changed = self.apply_event(ev, graph)
+            changed = self.apply_event(ev, graph, occupied_edge_ids=occupied_edge_ids)
             if changed:
                 any_route_changed = True
         return any_route_changed

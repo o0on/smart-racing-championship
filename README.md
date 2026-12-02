@@ -46,13 +46,11 @@ In accordance with the core design principle:
 
 ---
 
-## 🎨 Are Sprites Needed?
+## 🎨 Visuals & Sprites (`Mini Pixel Pack 2`)
 
-**No external image sprites are required.** The application uses procedural 2D vector graphics:
-- Crisp anti-aliased dual-lane asphalt tracks and gold shortcuts.
-- Numbered glowing rings for checkpoints, fuel stations, and nitro pickups.
-- Procedural aerodynamic racecars with chassis, cockpit windshields, colored racing liveries, and animated blue nitro exhaust flames.
-- This design ensures the application is completely self-contained with **zero broken texture/image dependencies**.
+- **Car Sprites:** 8-directional top-down pixel-art car sprites from `Mini Pixel Pack 2/Cars/` (`Player_red`, `Player_blue`, `Player_green`, `Player_yellow`, `Police`) with procedural fallback.
+- **Level & Track Assets:** Themed terrain tiles, textured dual-lane roads (`Summer_road`, `Winter_road`, `Highway_road`, `Desert_road`), gas station canopies/pumps, checkered finish lines, nitro boost chevrons, oil spills, and road barriers from `Mini Pixel Pack 2/Levels/` and `Props/`.
+- **Asset Attribution:** Pixel-art sprites by **GrafxKid** (`Mini Pixel Pack 2`, CC0 1.0 Public Domain License) and highway/desert graphics by **Devurandom**.
 
 ---
 
@@ -82,6 +80,7 @@ python3 main.py
 
 ### Controls in Racing Screen:
 - **`SPACE`**: Activate Nitro Boost ($1.5\times$ speed for 4s, $2\times$ fuel consumption).
+- **`F11`**: Toggle Fullscreen / Windowed mode (launches in Fullscreen by default).
 - **`ESC`**: Return to Main Menu.
 
 ### Controls in Algorithm Lab:

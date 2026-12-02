@@ -1,7 +1,7 @@
 """
 Screen 5: Championship Dashboard
-Displays race results, cumulative leaderboard standings, algorithm benchmarking stats
-(Merge Sort, Quick Sort, Heap Sort), and Top-k heap retrieval matching Section 4.6 & 5.5.
+Pixel-UI redesigned standings screen featuring Trophy icons, dynamically sized
+9-slice sorting tabs, and uniform PixelSeries typography.
 """
 
 import pygame
@@ -9,24 +9,27 @@ from typing import Callable, List, Optional
 from src.simulation.championship import ChampionshipManager
 from src.core.models import ChampionshipEntry
 from src.algorithms.sorting import SortStats
+from src.ui.theme import PixelUI
 
 
 class DashboardScreen:
-    def __init__(self, 
-                 champ_manager: ChampionshipManager, 
+    def __init__(self,
+                 champ_manager: ChampionshipManager,
                  on_back: Callable[[], None],
                  on_next_race: Callable[[], None],
-                 font: pygame.font.Font,
-                 big_font: pygame.font.Font,
-                 small_font: pygame.font.Font):
+                 font,
+                 big_font,
+                 small_font,
+                 ui: Optional[PixelUI] = None):
         self.champ_manager = champ_manager
         self.on_back = on_back
         self.on_next_race = on_next_race
-        self.font = font
-        self.big_font = big_font
-        self.small_font = small_font
+        self.ui = ui if ui is not None else PixelUI()
+        self.font = self.ui.font if font is None else font
+        self.big_font = self.ui.title_font if big_font is None else big_font
+        self.small_font = self.ui.small_font if small_font is None else small_font
 
-        self.sort_algo = "merge"  # "merge", "quick", "heap", "top_k"
+        self.sort_algo = "merge"
         self.k_val = 3
         self.standings: List[ChampionshipEntry] = []
         self.last_stats: Optional[SortStats] = None
@@ -38,6 +41,25 @@ class DashboardScreen:
             self.standings, self.last_stats = self.champ_manager.get_top_k(self.k_val)
         else:
             self.standings, self.last_stats = self.champ_manager.get_standings(self.sort_algo)
+
+    def _header_rects(self, sw: int):
+        menu_w = self.ui.measure_button_width("MENU", self.font, "home", min_width=130)
+        next_w = self.ui.measure_button_width("NEXT RACE", self.font, "fast_forward", min_width=175)
+        menu_rect = pygame.Rect(30, 18, menu_w, 46)
+        next_rect = pygame.Rect(sw - next_w - 30, 18, next_w, 46)
+        return menu_rect, next_rect
+
+    def _tab_rects(self):
+        algos = ["merge", "quick", "heap", "top_k"]
+        labels = ["Merge Sort", "Quick Sort", "Heap Sort", f"Top-{self.k_val} Heap"]
+        rects = []
+        x = 30
+        for algo, lbl in zip(algos, labels):
+            icon = "bars" if algo == "top_k" else "swap"
+            w = self.ui.measure_button_width(lbl, self.font, icon, min_width=170, pad_x=36)
+            rects.append((algo, lbl, pygame.Rect(x, 84, w, 44)))
+            x += w + 12
+        return rects
 
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.KEYDOWN:
@@ -58,82 +80,89 @@ class DashboardScreen:
 
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             mx, my = event.pos
-            # Back button
-            if pygame.Rect(30, 20, 100, 36).collidepoint(mx, my):
+            surf = pygame.display.get_surface()
+            sw = surf.get_width() if surf else 1200
+            menu_rect, next_rect = self._header_rects(sw)
+            if menu_rect.collidepoint(mx, my):
                 self.on_back()
                 return
-
-            # Next Race button
-            if pygame.Rect(surface_width := 1200 - 180, 20, 150, 36).collidepoint(mx, my):
+            if next_rect.collidepoint(mx, my):
                 self.on_next_race()
                 return
 
-            # Algorithm buttons
-            algos = ["merge", "quick", "heap", "top_k"]
-            labels = ["Merge Sort", "Quick Sort", "Heap Sort", f"Top-{self.k_val} Heap"]
-            for i, algo in enumerate(algos):
-                btn_rect = pygame.Rect(30 + i * 160, 80, 140, 34)
+            for algo, _, btn_rect in self._tab_rects():
                 if btn_rect.collidepoint(mx, my):
                     self.sort_algo = algo
                     self.update_standings()
                     return
 
     def render(self, surface: pygame.Surface) -> None:
-        surface.fill((16, 20, 26))
+        surface.fill((20, 14, 26))
+        sw, sh = surface.get_size()
+        mx, my = pygame.mouse.get_pos()
 
-        # Header Buttons
-        pygame.draw.rect(surface, (40, 50, 70), (30, 20, 100, 36), border_radius=6)
-        surface.blit(self.font.render("< MENU", True, (255, 255, 255)), (48, 26))
+        menu_rect, next_rect = self._header_rects(sw)
+        self.ui.draw_button(surface, menu_rect, "MENU", self.font, theme="crimson",
+                            state="hover" if menu_rect.collidepoint(mx, my) else "normal", icon="home")
+        self.ui.draw_button(surface, next_rect, "NEXT RACE", self.font, theme="gold",
+                            state="hover" if next_rect.collidepoint(mx, my) else "normal", icon="fast_forward")
 
-        pygame.draw.rect(surface, (30, 100, 60), (surface.get_width() - 180, 20, 150, 36), border_radius=6)
-        surface.blit(self.font.render("NEXT RACE >", True, (255, 255, 255)), (surface.get_width() - 165, 26))
-
-        # Title
-        title = self.big_font.render("CHAMPIONSHIP STANDINGS", True, (0, 220, 255))
-        surface.blit(title, (surface.get_width() // 2 - title.get_width() // 2, 20))
+        title = self.big_font.render("CHAMPIONSHIP STANDINGS", False, (247, 214, 90))
+        title_shadow = self.big_font.render("CHAMPIONSHIP STANDINGS", False, (43, 30, 47))
+        tx = sw // 2 - title.get_width() // 2
+        surface.blit(title_shadow, (tx + 2, 22))
+        surface.blit(title, (tx, 20))
 
         # Sorting Algorithm Selector Tabs
-        algos = ["merge", "quick", "heap", "top_k"]
-        labels = ["Merge Sort", "Quick Sort", "Heap Sort", f"Top-{self.k_val} Heap"]
-        for i, (algo, lbl) in enumerate(zip(algos, labels)):
-            is_active = (self.sort_algo == algo)
-            btn_rect = pygame.Rect(30 + i * 160, 80, 140, 34)
-            color = (0, 140, 200) if is_active else (30, 38, 52)
-            pygame.draw.rect(surface, color, btn_rect, border_radius=6)
-            txt = self.small_font.render(lbl, True, (255, 255, 255))
-            surface.blit(txt, (btn_rect.centerx - txt.get_width() // 2, btn_rect.centery - txt.get_height() // 2))
+        for algo, lbl, btn_rect in self._tab_rects():
+            active = self.sort_algo == algo
+            theme = "gold" if active else "stone"
+            state = "pressed" if active else ("hover" if btn_rect.collidepoint(mx, my) else "normal")
+            icon = "bars" if algo == "top_k" else "swap"
+            self.ui.draw_button(surface, btn_rect, lbl, self.font, theme=theme, state=state, icon=icon)
 
         # Leaderboard Table Card
-        card = pygame.Rect(30, 130, surface.get_width() - 60, 480)
-        pygame.draw.rect(surface, (22, 28, 38), card, border_radius=10)
-        pygame.draw.rect(surface, (45, 60, 85), card, width=2, border_radius=10)
+        card = pygame.Rect(30, 144, sw - 60, sh - 222)
+        self.ui.draw_panel(surface, card, theme="dark")
 
-        # Table Header
-        headers = ["POS", "RACER NAME", "POINTS", "WINS", "SUM OF FINISHES", "BEST LAP", "ID"]
-        cols_x = [card.x + 30, card.x + 110, card.x + 380, card.x + 500, card.x + 630, card.x + 830, card.x + 980]
+        headers = ["POS", "RACER NAME", "POINTS", "WINS", "FINISH SUM", "BEST LAP", "ID"]
+        col_fracs = [0.03, 0.13, 0.38, 0.49, 0.59, 0.76, 0.90]
+        cols_x = [card.x + int(card.width * f) for f in col_fracs]
 
-        for h, x in zip(headers, cols_x):
-            surface.blit(self.font.render(h, True, (0, 220, 255)), (x, card.y + 20))
+        for h_lbl, x in zip(headers, cols_x):
+            surface.blit(self.font.render(h_lbl, False, (247, 214, 90)), (x, card.y + 22))
 
-        pygame.draw.line(surface, (50, 65, 90), (card.x + 20, card.y + 55), (card.x + card.width - 20, card.y + 55), 2)
+        pygame.draw.line(surface, (85, 75, 115), (card.x + 20, card.y + 58), (card.right - 20, card.y + 58), 2)
 
-        # Table Rows
-        row_y = card.y + 70
+        row_y = card.y + 78
+        podium_icons = ["trophy1", "trophy2", "trophy3"]
         for pos, entry in enumerate(self.standings, start=1):
-            row_color = (255, 215, 0) if pos == 1 else ((220, 220, 220) if pos == 2 else ((205, 127, 50) if pos == 3 else (180, 190, 205)))
+            row_color = (247, 214, 90) if pos == 1 else ((225, 230, 240) if pos == 2 else ((220, 145, 75) if pos == 3 else (195, 205, 220)))
             lap_str = f"{entry.bestFastestLap:.2f} s" if entry.bestFastestLap != float('inf') else "N/A"
 
-            surface.blit(self.font.render(f"#{pos}", True, row_color), (cols_x[0], row_y))
-            surface.blit(self.font.render(entry.racerName, True, row_color), (cols_x[1], row_y))
-            surface.blit(self.font.render(str(entry.totalPoints), True, (255, 255, 255)), (cols_x[2], row_y))
-            surface.blit(self.font.render(str(entry.wins), True, (255, 255, 255)), (cols_x[3], row_y))
-            surface.blit(self.font.render(str(entry.sumOfFinishPositions), True, (255, 255, 255)), (cols_x[4], row_y))
-            surface.blit(self.font.render(lap_str, True, (255, 255, 255)), (cols_x[5], row_y))
-            surface.blit(self.font.render(str(entry.racerId), True, (150, 160, 180)), (cols_x[6], row_y))
+            if pos <= 3:
+                t_icon = self.ui.get_icon(podium_icons[pos - 1], 22)
+                if t_icon:
+                    surface.blit(t_icon, (cols_x[0] - 4, row_y))
+            surface.blit(self.font.render(f"#{pos}", False, row_color), (cols_x[0] + 24, row_y))
 
-            row_y += 45
+            p_idx = entry.racerId - 1
+            if 0 <= p_idx < len(self.ui.portraits):
+                portrait = pygame.transform.scale(self.ui.portraits[p_idx], (26, 26))
+                surface.blit(portrait, (cols_x[1] - 34, row_y - 2))
 
-        # Footer Stats / Operation Counters (Experiment 5 verification)
+            surface.blit(self.font.render(entry.racerName, False, row_color), (cols_x[1], row_y))
+            surface.blit(self.font.render(str(entry.totalPoints), False, (255, 255, 255)), (cols_x[2], row_y))
+            surface.blit(self.font.render(str(entry.wins), False, (255, 255, 255)), (cols_x[3], row_y))
+            surface.blit(self.font.render(str(entry.sumOfFinishPositions), False, (255, 255, 255)), (cols_x[4], row_y))
+            surface.blit(self.font.render(lap_str, False, (255, 255, 255)), (cols_x[5], row_y))
+            surface.blit(self.font.render(str(entry.racerId), False, (165, 175, 195)), (cols_x[6], row_y))
+
+            row_y += 52
+
         if self.last_stats:
-            stats_txt = f"Algorithm: {self.last_stats.algorithm} | Comparisons: {self.last_stats.comparisons} | Swaps: {self.last_stats.swaps} | Time: {self.last_stats.runtime_ms:.3f} ms"
-            surface.blit(self.font.render(stats_txt, True, (100, 220, 160)), (35, surface.get_height() - 40))
+            stats_txt = f"Algorithm: {self.last_stats.algorithm}   |   Comparisons: {self.last_stats.comparisons}   |   Swaps: {self.last_stats.swaps}   |   Time: {self.last_stats.runtime_ms:.3f} ms"
+            footer_rect = pygame.Rect(30, sh - 60, sw - 60, 42)
+            self.ui.draw_panel(surface, footer_rect, theme="dark")
+            surf_txt = self.font.render(stats_txt, False, (143, 209, 100))
+            surface.blit(surf_txt, (footer_rect.x + 20, footer_rect.centery - surf_txt.get_height() // 2))
