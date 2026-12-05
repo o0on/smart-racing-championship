@@ -460,13 +460,23 @@ class AlgorithmLabScreen:
     def _render_sorting_overlay(self, surface: pygame.Surface, step: Dict[str, Any]) -> None:
         sw, sh = surface.get_size()
         entries = step.get("standings", [])
-        card = pygame.Rect(max(30, sw // 2 - 390), max(90, sh // 2 - 140), min(780, sw - 60), 250)
+        sub_hdr = "Comparator: Points DESC > Wins DESC > FinishSum ASC > BestLap ASC > ID"
+        row_strs = [
+            f"#{i+1}  {e.racerName:<14} | Pts:{e.totalPoints:<3} | W:{e.wins} | Sum:{e.sumOfFinishPositions} | Lap:{e.bestFastestLap:.2f}s | ID:{e.racerId}"
+            for i, e in enumerate(entries)
+        ]
+        need_w = max(
+            780,
+            self.small_font.size(sub_hdr)[0] + 44,
+            *(self.font.size(s)[0] + 44 for s in row_strs),
+        )
+        w = min(need_w, sw - 40)
+        card = pygame.Rect(sw // 2 - w // 2, max(90, sh // 2 - 140), w, 250)
         self.ui.draw_panel(surface, card, theme="dark")
         surface.blit(self.font.render("CHAMPIONSHIP TIE-BREAK SORTING TRACE", False, (247, 214, 90)), (card.x + 20, card.y + 18))
-        surface.blit(self.small_font.render("Comparator: Points DESC > Wins DESC > FinishSum ASC > BestLap ASC > RacerID ASC", False, (181, 236, 245)), (card.x + 20, card.y + 48))
+        surface.blit(self.small_font.render(sub_hdr, False, (181, 236, 245)), (card.x + 20, card.y + 48))
 
-        for i, e in enumerate(entries):
+        for i, row_txt in enumerate(row_strs):
             y = card.y + 86 + i * 36
             col = (143, 209, 100) if i == 0 else (230, 235, 245)
-            row_txt = f"#{i+1}  {e.racerName:<14} | Pts: {e.totalPoints:<3} | Wins: {e.wins} | Sum: {e.sumOfFinishPositions} | Lap: {e.bestFastestLap:.2f}s | ID: {e.racerId}"
             surface.blit(self.font.render(row_txt, False, col), (card.x + 20, y))
