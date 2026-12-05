@@ -9,8 +9,8 @@ import pygame
 from typing import Callable, List, Optional, Tuple, Set, Dict, Any
 from src.core.graph import TrackGraph
 from src.core.cost import COST_PRESETS, calculate_edge_cost, get_min_cost_per_distance
-from src.algorithms.resource_planning import PickupItem, knapsack_dp
-from src.algorithms.sorting import merge_sort, quick_sort, heap_sort, ChampionshipEntry
+from src.algorithms.resource_planning import PickupItem, knapsack_dp, knapsack_greedy
+from src.algorithms.sorting import merge_sort, quick_sort, heap_sort, top_k_heap, ChampionshipEntry
 from src.ui.renderer import TrackRenderer
 from src.ui.theme import PixelUI
 
@@ -232,37 +232,80 @@ class AlgorithmLabScreen:
             _dfs_trace(self.start_node)
 
         elif algo_name == "Knapsack DP":
-            # Demonstration of Section 5.3 0/1 knapsack table build
+            # Multi-step Section 5.3 0/1 Knapsack DP vs Greedy walkthrough
             items = [
                 PickupItem("A", cost=6, benefit=30, name="Detour Nitro A"),
                 PickupItem("B", cost=5, benefit=24, name="Station Boost B"),
                 PickupItem("C", cost=5, benefit=24, name="Shortcut Charge C"),
             ]
-            res = knapsack_dp(items, budget=10, store_table=True)
+            budget = 10
+            greedy_res = knapsack_greedy(items, budget=budget)
+            dp_res = knapsack_dp(items, budget=budget, store_table=True)
+            table = dp_res.dp_table or []
+
             self.steps.append({
-                "u": self.start_node,
-                "visited": set(),
-                "path": [],
-                "expanded": res.states_computed,
-                "relaxed": len(items),
-                "msg": f"Knapsack DP: Optimal Value = {res.max_value} (Selected: {[i.id for i in res.selected_items]})"
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": 0, "relaxed": len(items),
+                "dp_table": table, "dp_row": 0, "selected": [],
+                "msg": f"Initialized 0/1 Knapsack (Budget B={budget}): A(c=6,v=30), B(c=5,v=24), C(c=5,v=24)"
+            })
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": greedy_res.states_computed, "relaxed": len(items),
+                "dp_table": table, "dp_row": 0, "selected": [it.id for it in greedy_res.selected_items],
+                "msg": f"Greedy Heuristic picks {[i.id for i in greedy_res.selected_items]} (ratio v/c=5.0) -> Benefit = {greedy_res.max_value:.0f} (Suboptimal!)"
+            })
+            for row_i, item in enumerate(items, start=1):
+                self.steps.append({
+                    "u": self.start_node, "visited": set(), "path": [],
+                    "expanded": row_i * (budget + 1), "relaxed": row_i,
+                    "dp_table": table, "dp_row": row_i, "selected": [],
+                    "msg": f"DP Row {row_i} ({item.name}, cost={item.cost}, val={item.benefit:.0f}): best at B={budget} is {table[row_i][budget]:.0f}"
+                })
+            sel_ids = [i.id for i in dp_res.selected_items]
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": dp_res.states_computed, "relaxed": len(items),
+                "dp_table": table, "dp_row": len(items), "selected": sel_ids,
+                "msg": f"DP Backtrack Optimal = {dp_res.max_value:.0f} (Selected {sel_ids}) vs Greedy {greedy_res.max_value:.0f}"
             })
 
         elif algo_name == "Sorting":
             entries = [
-                ChampionshipEntry(racerId=3, racerName="Rival Beta", totalPoints=25, wins=1),
-                ChampionshipEntry(racerId=1, racerName="Player 1", totalPoints=25, wins=1),
-                ChampionshipEntry(racerId=2, racerName="Rival Alpha", totalPoints=18, wins=0),
-                ChampionshipEntry(racerId=4, racerName="Rival Gamma", totalPoints=15, wins=0),
+                ChampionshipEntry(racerId=3, racerName="Rival Beta", totalPoints=25, wins=1, sumOfFinishPositions=3, bestFastestLap=44.20),
+                ChampionshipEntry(racerId=1, racerName="Player 1", totalPoints=25, wins=1, sumOfFinishPositions=3, bestFastestLap=44.20),
+                ChampionshipEntry(racerId=2, racerName="Rival Alpha", totalPoints=18, wins=0, sumOfFinishPositions=4, bestFastestLap=46.10),
+                ChampionshipEntry(racerId=4, racerName="Rival Gamma", totalPoints=15, wins=0, sumOfFinishPositions=6, bestFastestLap=47.50),
             ]
-            sorted_entries, stats = merge_sort(entries)
+            m_res, m_stats = merge_sort(entries)
+            q_res, q_stats = quick_sort(entries)
+            h_res, h_stats = heap_sort(entries)
+            tk_res, tk_stats = top_k_heap(entries, k=2)
+
             self.steps.append({
-                "u": self.start_node,
-                "visited": set(),
-                "path": [],
-                "expanded": stats.comparisons,
-                "relaxed": len(entries),
-                "msg": f"Merge Sort complete: {stats.comparisons} comparisons. Ranked: {[e.racerName for e in sorted_entries]}"
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": 0, "relaxed": len(entries), "standings": entries,
+                "msg": "Unsorted Standings: Tie on Points(25), Wins(1), Sum(3), Lap(44.20) between ID 3 and ID 1"
+            })
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": m_stats.comparisons, "relaxed": m_stats.swaps, "standings": m_res,
+                "msg": f"Merge Sort O(n log n): {m_stats.comparisons} comparisons, stable. Leader: {m_res[0].racerName} (ID={m_res[0].racerId})"
+            })
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": q_stats.comparisons, "relaxed": q_stats.swaps, "standings": q_res,
+                "msg": f"Quick Sort 3-way: {q_stats.comparisons} comps, {q_stats.swaps} swaps -> matches Merge Sort order"
+            })
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": h_stats.comparisons, "relaxed": h_stats.swaps, "standings": h_res,
+                "msg": f"Heap Sort in-place: {h_stats.comparisons} comps, {h_stats.swaps} swaps -> matches Merge & Quick"
+            })
+            self.steps.append({
+                "u": self.start_node, "visited": set(), "path": [],
+                "expanded": tk_stats.comparisons, "relaxed": tk_stats.swaps, "standings": tk_res,
+                "msg": f"Top-2 Heap O(n log k): {[e.racerName for e in tk_res]} ({tk_stats.comparisons} comps)"
             })
 
     def _toolbar_rects(self):
@@ -353,6 +396,12 @@ class AlgorithmLabScreen:
                 sx, sy = self.renderer.world_to_screen(v.x, v.y, sw, sh)
                 pygame.draw.circle(surface, (0, 220, 255), (int(sx), int(sy)), 18, 3)
 
+        # Render live matrix/table overlay for Knapsack DP or Sorting steps
+        if "dp_table" in curr_step:
+            self._render_dp_overlay(surface, curr_step)
+        elif "standings" in curr_step:
+            self._render_sorting_overlay(surface, curr_step)
+
         # Top Pixel Toolbar
         back_r, algo_r, prev_r, next_r, play_r, reset_r = self._toolbar_rects()
         self.ui.draw_button(surface, back_r, "BACK", self.font, theme="crimson",
@@ -383,3 +432,41 @@ class AlgorithmLabScreen:
 
         msg = curr_step.get("msg", "")
         surface.blit(self.font.render(msg, False, (235, 240, 248)), (info_panel.x + 20, info_panel.y + 50))
+
+    def _render_dp_overlay(self, surface: pygame.Surface, step: Dict[str, Any]) -> None:
+        sw, sh = surface.get_size()
+        table = step.get("dp_table", [])
+        active_row = step.get("dp_row", 0)
+        card = pygame.Rect(max(30, sw // 2 - 420), max(90, sh // 2 - 150), min(840, sw - 60), 270)
+        self.ui.draw_panel(surface, card, theme="dark")
+        surface.blit(self.font.render("0/1 KNAPSACK DP TABLE (Budget b = 0..10)", False, (247, 214, 90)), (card.x + 20, card.y + 18))
+
+        row_labels = ["Init (0)", "Item A (6,30)", "Item B (5,24)", "Item C (5,24)"]
+        col_start_x = card.x + 210
+        col_w = max(44, (card.width - 230) // 11)
+        for b in range(11):
+            surface.blit(self.small_font.render(f"b={b}", False, (181, 236, 245)), (col_start_x + b * col_w, card.y + 54))
+
+        for r_idx, row in enumerate(table[:4]):
+            y = card.y + 84 + r_idx * 40
+            is_curr = (r_idx == active_row)
+            lbl_col = (143, 209, 100) if is_curr else (220, 225, 235)
+            surface.blit(self.small_font.render(row_labels[r_idx], False, lbl_col), (card.x + 20, y))
+            for b in range(min(11, len(row))):
+                val_col = (247, 214, 90) if (r_idx <= active_row and row[b] > 0) else (120, 130, 150)
+                val_str = str(int(row[b])) if r_idx <= active_row else "-"
+                surface.blit(self.small_font.render(val_str, False, val_col), (col_start_x + b * col_w + 6, y))
+
+    def _render_sorting_overlay(self, surface: pygame.Surface, step: Dict[str, Any]) -> None:
+        sw, sh = surface.get_size()
+        entries = step.get("standings", [])
+        card = pygame.Rect(max(30, sw // 2 - 390), max(90, sh // 2 - 140), min(780, sw - 60), 250)
+        self.ui.draw_panel(surface, card, theme="dark")
+        surface.blit(self.font.render("CHAMPIONSHIP TIE-BREAK SORTING TRACE", False, (247, 214, 90)), (card.x + 20, card.y + 18))
+        surface.blit(self.small_font.render("Comparator: Points DESC > Wins DESC > FinishSum ASC > BestLap ASC > RacerID ASC", False, (181, 236, 245)), (card.x + 20, card.y + 48))
+
+        for i, e in enumerate(entries):
+            y = card.y + 86 + i * 36
+            col = (143, 209, 100) if i == 0 else (230, 235, 245)
+            row_txt = f"#{i+1}  {e.racerName:<14} | Pts: {e.totalPoints:<3} | Wins: {e.wins} | Sum: {e.sumOfFinishPositions} | Lap: {e.bestFastestLap:.2f}s | ID: {e.racerId}"
+            surface.blit(self.font.render(row_txt, False, col), (card.x + 20, y))

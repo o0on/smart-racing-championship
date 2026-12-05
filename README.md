@@ -80,8 +80,19 @@ python3 main.py
 
 ### Controls in Racing Screen:
 - **`SPACE`**: Activate Nitro Boost ($1.5\times$ speed for 4s, $2\times$ fuel consumption).
+- **`C`**: Switch Camera Perspective (Whole Map overview $\leftrightarrow$ Smooth Player Follow).
+- **`P`**: Cycle Route Strategy Preset (`Balanced` $\to$ `Speed` $\to$ `Economy` $\to$ `Safety`).
+- **`F`**: Request Pit Stop detour to nearest active Fuel Station.
 - **`F11`**: Toggle Fullscreen / Windowed mode (launches in Fullscreen by default).
 - **`ESC`**: Return to Main Menu.
+
+### Controls in Track Explorer:
+- **`1`–`4`**: Switch Algorithm (`BFS`, `DFS`, `Dijkstra`, `A*`).
+- **`M`**: Toggle Mode (`Circuit` full checkpoint loop vs. `Point-to-Point`).
+- **`P`**: Cycle Cost Preset (`Balanced`, `Speed`, `Economy`, `Safety`).
+- **`C`**: Cycle Circuit (`Monza Grand Prix`, `Alpine Valley`, `Cyber City Grid`).
+- **`A`**: Cycle alternative simple paths (in `DFS` Point-to-Point mode).
+- **Right-Click / Left-Click Vertex**: Select custom Start / Goal vertices.
 
 ### Controls in Algorithm Lab:
 - **`TAB`**: Switch Algorithm (Dijkstra $\to$ A\* $\to$ BFS $\to$ DFS $\to$ Knapsack DP $\to$ Sorting).
@@ -103,4 +114,4 @@ pytest tests/
 ```bash
 python3 -m experiments.run_all
 ```
-Raw benchmark tables will be exported automatically to `experiments/results/`.
+Raw CSV benchmark tables and Matplotlib PNG charts will be exported automatically to `experiments/results/`.

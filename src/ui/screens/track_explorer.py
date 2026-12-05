@@ -21,6 +21,8 @@ from src.algorithms.routing import (
     plan_checkpoint_route,
     RoutingStats,
 )
+from src.algorithms.resource_planning import PickupItem, knapsack_dp, refueling_dp
+from src.core.models import VertexType
 from src.ui.renderer import TrackRenderer
 from src.ui.theme import PixelUI
 
@@ -61,6 +63,7 @@ class TrackExplorerScreen:
         self.cycles_info: str = ""
         self.dead_ends_info: str = ""
         self.reachable_cps_info: str = ""
+        self.resource_info: str = ""
 
         self.run_analysis()
 
@@ -133,6 +136,27 @@ class TrackExplorerScreen:
                 self.dfs_path_idx = min(self.dfs_path_idx, max(0, len(self.dfs_paths) - 1))
                 self.highlighted_path = self.dfs_paths[self.dfs_path_idx] if self.dfs_paths else []
                 self.route_stats = None
+
+        # Act 3 resource planner summary using exact Refueling DP & Knapsack DP
+        if self.route_stats and self.route_stats.found:
+            feasible, _, _ = refueling_dp(
+                fuel_legs=[self.route_stats.total_fuel],
+                tank_capacity=100,
+                initial_fuel=100,
+                max_purchase=40,
+            )
+            nitro_items = [
+                PickupItem(id=f"N{v.id}", cost=max(1, i * 4), benefit=24.0 + i * 6.0)
+                for i, v in enumerate(
+                    sorted((vx for vx in self.graph.vertices.values() if vx.type == VertexType.NITRO_PICKUP), key=lambda x: x.id),
+                    start=1,
+                )
+            ]
+            dp_pick = knapsack_dp(nitro_items, budget=10, store_table=False) if nitro_items else None
+            pick_ids = [it.id for it in dp_pick.selected_items] if dp_pick else []
+            self.resource_info = f"Fuel Plan: {'OK' if feasible else 'Pit Needed'} | DP Pickups: {pick_ids}"
+        else:
+            self.resource_info = ""
 
     def _toolbar_rects(self) -> Tuple[pygame.Rect, pygame.Rect, pygame.Rect, pygame.Rect, List[Tuple[str, pygame.Rect]]]:
         x = 18
@@ -296,6 +320,8 @@ class TrackExplorerScreen:
                 (f"Heap Operations: {self.route_stats.heap_operations}", (181, 236, 245)),
                 (f"Path Hops: {max(0, len(self.highlighted_path) - 1)} edges", (143, 209, 100)),
             ]
+            if self.resource_info:
+                rows.append((self.resource_info, (247, 214, 90)))
         elif self.highlighted_path:
             rows.append((f"Path Hops: {len(self.highlighted_path) - 1} edges", (255, 255, 255)))
             if self.dfs_paths:

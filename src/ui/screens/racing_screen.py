@@ -69,8 +69,12 @@ class RacingScreen:
             lane_off = LANE_OFFSETS[idx % len(LANE_OFFSETS)]
             self.lane_vectors[r.id] = (-math.sin(angle) * lane_off, math.cos(angle) * lane_off)
 
-        self.notification: str = "Race Started! Press SPACE for Nitro boost."
-        self.notification_timer: float = 4.0
+        self.countdown_timer: float = 3.0
+        self.notification: str = ""
+        self.notification_timer: float = 0.0
+        self.camera_follow: bool = False
+        self.cam_pos = self.engine.get_racer_position(1)
+        self._world_surf: Optional[pygame.Surface] = None
         self._last_hud_rects = None
 
     def _compute_hud_layout(self, sw: int, sh: int):
@@ -91,15 +95,22 @@ class RacingScreen:
         strat_w = self.ui.measure_button_width(strat_lbl, self.font, "cycle", min_width=180, pad_x=34)
         pit_w = self.ui.measure_button_width(pit_lbl, self.font, "undo", min_width=120, pad_x=34)
         nitro_w = self.ui.measure_button_width(nitro_lbl, self.font, "lightning", min_width=124, pad_x=34)
+        cam_w = max(
+            self.ui.measure_button_width("CAM: MAP [C]", self.font, "map", min_width=155, pad_x=34),
+            self.ui.measure_button_width("CAM: CAR [C]", self.font, "fullscreen", min_width=155, pad_x=34),
+        )
 
         btn_y = panel_y + panel_h - 54
         strat_rect = pygame.Rect(info_x, btn_y, strat_w, 40)
         pit_rect = pygame.Rect(strat_rect.right + 10, btn_y, pit_w, 40)
         nitro_rect = pygame.Rect(pit_rect.right + 10, btn_y, nitro_w, 40)
+        cam_rect = pygame.Rect(nitro_rect.right + 10, btn_y, cam_w, 40)
 
-        return exit_rect, strat_rect, pit_rect, nitro_rect, gauge_scale, panel_y, panel_h, info_x
+        return exit_rect, strat_rect, pit_rect, nitro_rect, cam_rect, gauge_scale, panel_y, panel_h, info_x
 
     def _trigger_nitro(self) -> None:
+        if self.countdown_timer > 0 or self.engine.is_race_over:
+            return
         if self.engine.trigger_nitro(racer_id=1):
             self.notification = "NITRO BOOST ACTIVATED! (1.5x speed, 2x fuel)"
             self.notification_timer = 2.5
@@ -117,6 +128,16 @@ class RacingScreen:
         self.notification = "Routing to nearest Fuel Station for pit stop!"
         self.notification_timer = 2.5
 
+    def toggle_camera(self) -> None:
+        """Toggles camera perspective between whole-map overview and player-follow zoom."""
+        self.camera_follow = not self.camera_follow
+        if self.camera_follow:
+            self.cam_pos = self.engine.get_racer_position(1)
+            self.notification = "Camera: FOLLOWING PLAYER [C]"
+        else:
+            self.notification = "Camera: WHOLE MAP [C]"
+        self.notification_timer = 2.0
+
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
@@ -127,15 +148,17 @@ class RacingScreen:
                 self._cycle_strategy()
             elif event.key == pygame.K_f:
                 self._request_pit()
+            elif event.key == pygame.K_c:
+                self.toggle_camera()
 
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             mx, my = event.pos
             surf = pygame.display.get_surface()
             sw, sh = surf.get_size() if surf else (1200, 800)
             if self._last_hud_rects:
-                exit_rect, strat_rect, pit_rect, nitro_rect = self._last_hud_rects
+                exit_rect, strat_rect, pit_rect, nitro_rect, cam_rect = self._last_hud_rects
             else:
-                exit_rect, strat_rect, pit_rect, nitro_rect, *_ = self._compute_hud_layout(sw, sh)
+                exit_rect, strat_rect, pit_rect, nitro_rect, cam_rect, *_ = self._compute_hud_layout(sw, sh)
             if exit_rect.collidepoint(mx, my):
                 self.on_exit()
             elif strat_rect.collidepoint(mx, my):
@@ -144,10 +167,31 @@ class RacingScreen:
                 self._request_pit()
             elif nitro_rect.collidepoint(mx, my):
                 self._trigger_nitro()
+            elif cam_rect.collidepoint(mx, my):
+                self.toggle_camera()
 
     def update(self, dt: float) -> None:
+        if self.countdown_timer > 0:
+            if dt < self.countdown_timer:
+                self.countdown_timer -= dt
+                return
+            rem = dt - self.countdown_timer
+            self.countdown_timer = 0.0
+            self.notification = "GO! Press SPACE for Nitro, C for Camera."
+            self.notification_timer = 3.5
+            if rem <= 0:
+                return
+            dt = rem
+
         if not self.engine.is_race_over:
             self.engine.update(dt)
+
+            px, py = self.engine.get_racer_position(1)
+            alpha = 1.0 - math.exp(-10.0 * max(0.0, dt))
+            self.cam_pos = (
+                self.cam_pos[0] + (px - self.cam_pos[0]) * alpha,
+                self.cam_pos[1] + (py - self.cam_pos[1]) * alpha,
+            )
 
             if self.notification_timer > 0:
                 self.notification_timer -= dt
@@ -155,28 +199,28 @@ class RacingScreen:
                     self.notification = ""
 
             if self.engine.is_race_over:
-                self.notification = "RACE FINISHED! Check Championship Standings."
-                self.notification_timer = 10.0
+                self.notification = ""
+                self.notification_timer = 0.0
                 self.on_race_finished(self.racers)
 
-    def render(self, surface: pygame.Surface) -> None:
-        surface.fill((18, 22, 28))
-        self.renderer.draw_graph(surface, self.graph, show_labels=False)
+    def _draw_world(self, target_surf: pygame.Surface) -> None:
+        target_surf.fill((18, 22, 28))
+        self.renderer.draw_graph(target_surf, self.graph, show_labels=False)
 
-        sw, sh = surface.get_width(), surface.get_height()
+        tw, th = target_surf.get_width(), target_surf.get_height()
         p1_screen_pos = None
         for idx, r in enumerate(self.racers):
             wx, wy = self.engine.get_racer_position(r.id)
             prev_x, prev_y = self.last_pos[r.id]
             dx, dy = wx - prev_x, wy - prev_y
             if abs(dx) > 0.01 or abs(dy) > 0.01:
-                psx, psy = self.renderer.world_to_screen(prev_x, prev_y, sw, sh)
-                csx, csy = self.renderer.world_to_screen(wx, wy, sw, sh)
+                psx, psy = self.renderer.world_to_screen(prev_x, prev_y, tw, th)
+                csx, csy = self.renderer.world_to_screen(wx, wy, tw, th)
                 self.headings[r.id] = math.atan2(csy - psy, csx - psx)
             self.last_pos[r.id] = (wx, wy)
 
             if not r.isDNF:
-                sx, sy = self.renderer.world_to_screen(wx, wy, sw, sh)
+                sx, sy = self.renderer.world_to_screen(wx, wy, tw, th)
                 theta = self.headings[r.id]
                 lane_off = LANE_OFFSETS[idx % len(LANE_OFFSETS)]
                 target_ox = -math.sin(theta) * lane_off
@@ -188,7 +232,7 @@ class RacingScreen:
 
                 draw_x, draw_y = sx + cur_ox, sy + cur_oy
                 self.renderer.draw_car(
-                    surface, draw_x, draw_y,
+                    target_surf, draw_x, draw_y,
                     heading_angle=theta,
                     racer_idx=idx,
                     nitro_active=(r.activeNitroRemaining > 0)
@@ -198,16 +242,81 @@ class RacingScreen:
 
         if p1_screen_pos is not None:
             bob = math.sin(self.engine.sim_time * 6.0) * 3.0
-            self.ui.draw_player_arrow(surface, p1_screen_pos[0], p1_screen_pos[1], bob_px=bob)
+            self.ui.draw_player_arrow(target_surf, p1_screen_pos[0], p1_screen_pos[1], bob_px=bob)
+
+    def render(self, surface: pygame.Surface) -> None:
+        if not self.camera_follow:
+            self._draw_world(surface)
+        else:
+            if self._world_surf is None:
+                surf = pygame.Surface((1200, 800))
+                self._world_surf = surf.convert() if pygame.display.get_surface() is not None else surf
+            self._draw_world(self._world_surf)
+
+            sw, sh = surface.get_width(), surface.get_height()
+            zoom = 2.05
+            view_h = min(800.0, 800.0 / zoom)
+            view_w = view_h * (sw / max(1, sh))
+            if view_w > 1200.0:
+                view_w = 1200.0
+                view_h = min(800.0, view_w * (sh / max(1, sw)))
+
+            cx = max(view_w * 0.5, min(1200.0 - view_w * 0.5, self.cam_pos[0]))
+            cy = max(view_h * 0.5, min(800.0 - view_h * 0.5, self.cam_pos[1]))
+            crop_rect = pygame.Rect(
+                int(round(cx - view_w * 0.5)),
+                int(round(cy - view_h * 0.5)),
+                max(1, int(round(view_w))),
+                max(1, int(round(view_h))),
+            ).clip(pygame.Rect(0, 0, 1200, 800))
+            cropped = self._world_surf.subsurface(crop_rect)
+            pygame.transform.scale(cropped, (sw, sh), surface)
 
         self._render_hud(surface)
+        self._render_center_overlay(surface)
+
+    def _render_center_overlay(self, surface: pygame.Surface) -> None:
+        """Draws pre-race 3-to-1 countdown or race FINISH banner centered on screen."""
+        sw, sh = surface.get_width(), surface.get_height()
+
+        if self.countdown_timer > 0:
+            digit = min(3, max(1, math.ceil(self.countdown_timer)))
+            digit_colors = {3: (240, 95, 95), 2: (247, 214, 90), 1: (115, 225, 130)}
+            raw_num = self.ui.title_font.render(str(digit), False, digit_colors[digit])
+            big_num = pygame.transform.scale(raw_num, (raw_num.get_width() * 2, raw_num.get_height() * 2))
+            caption = self.font.render("GET READY", False, (220, 228, 242))
+
+            pw = max(210, caption.get_width() + 56, big_num.get_width() + 72)
+            ph = caption.get_height() + big_num.get_height() + 44
+            panel = pygame.Rect(sw // 2 - pw // 2, sh // 2 - ph // 2, pw, ph)
+            self.ui.draw_panel(surface, panel, theme="dark")
+            surface.blit(caption, (panel.centerx - caption.get_width() // 2, panel.y + 16))
+            surface.blit(big_num, (panel.centerx - big_num.get_width() // 2, panel.y + 24 + caption.get_height()))
+            return
+
+        if self.engine.is_race_over:
+            raw_fin = self.ui.title_font.render("FINISH", False, (247, 214, 90))
+            big_fin = pygame.transform.scale(raw_fin, (raw_fin.get_width() * 2, raw_fin.get_height() * 2))
+
+            ranked = sorted(self.racers, key=lambda r: (0 if r.isFinished else 1, -r.lap, -r.nextCheckpoint, r.totalTime))
+            winner_line = self.font.render(f"WINNER: {ranked[0].name}", False, (240, 245, 255))
+            hint_line = self.small_font.render("Click EXIT or press ESC for Standings", False, (205, 212, 228))
+
+            pw = max(360, big_fin.get_width() + 72, winner_line.get_width() + 56, hint_line.get_width() + 56)
+            ph = big_fin.get_height() + winner_line.get_height() + hint_line.get_height() + 62
+            panel = pygame.Rect(sw // 2 - pw // 2, sh // 2 - ph // 2, pw, ph)
+            self.ui.draw_panel(surface, panel, theme="gold")
+            surface.blit(big_fin, (panel.centerx - big_fin.get_width() // 2, panel.y + 18))
+            y_win = panel.y + 28 + big_fin.get_height()
+            surface.blit(winner_line, (panel.centerx - winner_line.get_width() // 2, y_win))
+            surface.blit(hint_line, (panel.centerx - hint_line.get_width() // 2, y_win + winner_line.get_height() + 10))
 
     def _render_hud(self, surface: pygame.Surface) -> None:
         sw, sh = surface.get_width(), surface.get_height()
         mx, my = pygame.mouse.get_pos()
 
-        exit_rect, strat_rect, pit_rect, nitro_rect, gauge_scale, panel_y, panel_h, info_x = self._compute_hud_layout(sw, sh)
-        self._last_hud_rects = (exit_rect, strat_rect, pit_rect, nitro_rect)
+        exit_rect, strat_rect, pit_rect, nitro_rect, cam_rect, gauge_scale, panel_y, panel_h, info_x = self._compute_hud_layout(sw, sh)
+        self._last_hud_rects = (exit_rect, strat_rect, pit_rect, nitro_rect, cam_rect)
 
         # Top-left EXIT button
         self.ui.draw_button(surface, exit_rect, "EXIT", self.font, theme="crimson",
@@ -254,7 +363,7 @@ class RacingScreen:
 
         # Bottom-left Telemetry Panel sized cleanly around its controls
         p1 = self.racers[0]
-        panel_w = max(520, nitro_rect.right - 18 + 20)
+        panel_w = max(520, cam_rect.right - 18 + 20)
         tele_panel = pygame.Rect(18, panel_y, panel_w, panel_h)
         self.ui.draw_panel(surface, tele_panel, theme="dark")
 
@@ -288,11 +397,17 @@ class RacingScreen:
                             state="hover" if pit_rect.collidepoint(mx, my) else "normal", icon="undo")
         self.ui.draw_button(surface, nitro_rect, "NITRO", self.font, theme="crimson",
                             state="hover" if nitro_rect.collidepoint(mx, my) else "normal", icon="lightning")
+        cam_lbl = "CAM: CAR [C]" if self.camera_follow else "CAM: MAP [C]"
+        cam_icon = "fullscreen" if self.camera_follow else "map"
+        cam_theme = "gold" if self.camera_follow else "stone"
+        self.ui.draw_button(surface, cam_rect, cam_lbl, self.font, theme=cam_theme,
+                            state="hover" if cam_rect.collidepoint(mx, my) else "normal", icon=cam_icon)
 
-        # Event Toast Notification
+        # Event Toast Notification (keep clear of LIVE STANDINGS panel)
         if self.notification:
             txt_toast = self.font.render(self.notification, False, (255, 255, 255))
-            tw = max(420, txt_toast.get_width() + 48)
-            toast = pygame.Rect(sw // 2 - tw // 2, 74, tw, 44)
+            tw = min(max(360, txt_toast.get_width() + 40), max(360, lb_panel.left - 32))
+            tx = max(18, min(sw // 2 - tw // 2, lb_panel.left - tw - 14))
+            toast = pygame.Rect(tx, 74, tw, 44)
             self.ui.draw_panel(surface, toast, theme="crimson")
             surface.blit(txt_toast, (toast.centerx - txt_toast.get_width() // 2, toast.centery - txt_toast.get_height() // 2))

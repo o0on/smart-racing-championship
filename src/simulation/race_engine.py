@@ -91,16 +91,13 @@ class RaceEngine:
                     self._validate_and_replan_if_blocked(s)
 
         # 2. Update each racer
-        active_racers = 0
         for s in self.states.values():
             r = s.racer
             if r.isFinished or r.isDNF:
                 continue
-
-            active_racers += 1
             self._update_racer_movement(s, dt)
 
-        if active_racers == 0:
+        if all(s.racer.isFinished or s.racer.isDNF for s in self.states.values()):
             self.is_race_over = True
 
     def _validate_and_replan_if_blocked(self, s: RacerSimState) -> None:

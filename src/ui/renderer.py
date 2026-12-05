@@ -48,15 +48,15 @@ CAR_SPRITE_FILES = [
     "Police (16 x 16).png",         # Extra / AI 4: Police
 ]
 CAR_FRAME_SIZE = 16
-CAR_DISPLAY_SIZE = 28
+CAR_DISPLAY_SIZE = 16
 TILE_SIZE = 32  # 16x16 level tiles scaled 2x
 
-# 4-lane track dimensions so 4 cars fit cleanly side-by-side
-MAIN_ROAD_WIDTH = 96
-MAIN_CURB_WIDTH = 110
-SHORTCUT_ROAD_WIDTH = 84
-SHORTCUT_CURB_WIDTH = 96
-LANE_OFFSETS = [-31.5, -10.5, 10.5, 31.5]
+# 4-lane track dimensions sized so all 4 cars fit side-by-side without roads overlapping
+MAIN_ROAD_WIDTH = 54
+MAIN_CURB_WIDTH = 62
+SHORTCUT_ROAD_WIDTH = 44
+SHORTCUT_CURB_WIDTH = 52
+LANE_OFFSETS = [-18.0, -6.0, 6.0, 18.0]
 
 THEME_SPECS = {
     "summer": {
@@ -174,7 +174,7 @@ class TrackRenderer:
         props: List[pygame.Surface] = []
         for i in range(sheet.get_width() // 16):
             tile = sheet.subsurface(pygame.Rect(i * 16, 0, 16, 16))
-            props.append(pygame.transform.scale(tile, (TILE_SIZE, TILE_SIZE)))
+            props.append(pygame.transform.scale(tile, (24, 24)))
         return props
 
     def _build_four_lane_tile(self, road_strip: pygame.Surface, width: int, asphalt_color: Tuple[int, int, int]) -> pygame.Surface:
@@ -186,20 +186,20 @@ class TrackRenderer:
         tile.fill(asphalt_color)
 
         # Outer solid white edge stripes
-        pygame.draw.rect(tile, white_line, (2, 0, 2, 64))
-        pygame.draw.rect(tile, white_line, (width - 4, 0, 2, 64))
+        pygame.draw.rect(tile, white_line, (1, 0, 2, 64))
+        pygame.draw.rect(tile, white_line, (width - 3, 0, 2, 64))
 
         # Dashed lane dividers at 25% and 75% across the 4 lanes
         q1 = width // 4
         q3 = (3 * width) // 4
-        for y in range(4, 64, 16):
-            pygame.draw.rect(tile, white_line, (q1 - 1, y, 2, 8))
-            pygame.draw.rect(tile, white_line, (q3 - 1, y, 2, 8))
+        for y in range(4, 64, 14):
+            pygame.draw.rect(tile, white_line, (q1, y, 1, 7))
+            pygame.draw.rect(tile, white_line, (q3, y, 1, 7))
 
         # Double yellow centerline at 50%
         mid = width // 2
-        pygame.draw.rect(tile, yellow_line, (mid - 3, 0, 2, 64))
-        pygame.draw.rect(tile, yellow_line, (mid + 1, 0, 2, 64))
+        pygame.draw.rect(tile, yellow_line, (mid - 2, 0, 1, 64))
+        pygame.draw.rect(tile, yellow_line, (mid + 1, 0, 1, 64))
 
         return self._convert(tile, alpha=False)
 
@@ -242,12 +242,12 @@ class TrackRenderer:
                 gas_img = pygame.image.load(str(gas_path))
                 cr = pygame.Rect(*spec["canopy_rect"])
                 canopy_raw = gas_img.subsurface(cr).copy()
-                gas_canopy = self._convert(pygame.transform.scale(canopy_raw, (46, 20)), alpha=True)
+                gas_canopy = self._convert(pygame.transform.scale(canopy_raw, (34, 14)), alpha=True)
 
                 pr = pygame.Rect(*spec["pump_rect"])
                 pump_raw = gas_img.subsurface(pr).copy()
                 pump_raw.set_colorkey(pump_raw.get_at((0, 0))[:3])
-                gas_pump = self._convert(pygame.transform.scale(pump_raw, (24, 24)), alpha=True)
+                gas_pump = self._convert(pygame.transform.scale(pump_raw, (20, 20)), alpha=True)
 
             themes[name] = {
                 "road_strip": road_strip,
@@ -292,15 +292,18 @@ class TrackRenderer:
                 sx1, sy1 = self.world_to_screen(u.x, u.y, width, height)
                 sx2, sy2 = self.world_to_screen(v.x, v.y, width, height)
                 edges_coords.append((sx1, sy1, sx2, sy2))
+        vertex_coords = [self.world_to_screen(v.x, v.y, width, height) for v in graph.vertices.values()]
 
-        clearance_sq = 68.0 ** 2
+        clearance_sq = 54.0 ** 2
+        vertex_clearance_sq = 54.0 ** 2
         for gy in range(0, height, TILE_SIZE):
             for gx in range(0, width, TILE_SIZE):
                 tile = base_tile
                 if detail_tiles and rng.random() < 0.22:
                     cx, cy = gx + TILE_SIZE * 0.5, gy + TILE_SIZE * 0.5
                     near_road = any(_point_to_segment_dist_sq(cx, cy, x1, y1, x2, y2) < clearance_sq for x1, y1, x2, y2 in edges_coords)
-                    if not near_road:
+                    near_vertex = any((cx - vx) ** 2 + (cy - vy) ** 2 < vertex_clearance_sq for vx, vy in vertex_coords)
+                    if not near_road and not near_vertex:
                         if len(detail_tiles) > 1 and rng.random() < 0.28:
                             tile = detail_tiles[-1]
                         else:
@@ -310,23 +313,21 @@ class TrackRenderer:
         self._terrain_cache[cache_key] = terrain
         return terrain
 
-    def _get_edge_road_surface(self, theme_name: str, edge: Edge, sx1: float, sy1: float, sx2: float, sy2: float) -> Tuple[pygame.Surface, float]:
+    def _get_edge_road_surface(self, theme_name: str, edge: Edge, inner_dist: int, angle: float) -> pygame.Surface:
         road_w = SHORTCUT_ROAD_WIDTH if edge.isShortcut else MAIN_ROAD_WIDTH
-        dx, dy = sx2 - sx1, sy2 - sy1
-        dist = max(1, int(round(math.hypot(dx, dy))))
-        angle = math.atan2(dy, dx)
-        key = (theme_name, edge.id, round(sx1), round(sy1), round(sx2), round(sy2), edge.isShortcut)
+        deg_bucket = round(math.degrees(angle), 1)
+        key = (theme_name, inner_dist, deg_bucket, edge.isShortcut)
 
         if key not in self._edge_road_cache:
             theme = self.level_themes[theme_name]
             road_tile = theme["shortcut_tile"] if edge.isShortcut else theme["main_tile"]
-            tiled = pygame.Surface((road_w, dist), pygame.SRCALPHA)
-            for y_off in range(0, dist, 64):
+            tiled = pygame.Surface((road_w, inner_dist), pygame.SRCALPHA)
+            for y_off in range(0, inner_dist, 64):
                 tiled.blit(road_tile, (0, y_off))
             rotated = self._convert(pygame.transform.rotate(tiled, -math.degrees(angle) - 90.0), alpha=True)
             self._edge_road_cache[key] = rotated
 
-        return self._edge_road_cache[key], angle
+        return self._edge_road_cache[key]
 
     def draw_graph(self,
                    surface: pygame.Surface,
@@ -367,6 +368,29 @@ class TrackRenderer:
         curb_color = theme["curb_color"]
         asphalt_color = theme["asphalt_color"]
 
+        # Build undirected incident angle table per vertex so lane strips stop cleanly at Y/T junctions
+        incident_angles: Dict[int, List[Tuple[int, float]]] = {}
+        for edge in graph.edges.values():
+            if edge.from_node not in screen_pos or edge.to_node not in screen_pos:
+                continue
+            sx1, sy1 = screen_pos[edge.from_node]
+            sx2, sy2 = screen_pos[edge.to_node]
+            ang = math.atan2(sy2 - sy1, sx2 - sx1)
+            incident_angles.setdefault(edge.from_node, []).append((edge.id, ang))
+            incident_angles.setdefault(edge.to_node, []).append((edge.id, (ang + math.pi) % (2 * math.pi)))
+
+        def _end_trim(vid: int, edge_id: int, out_ang: float, road_w: int) -> float:
+            min_diff = math.pi
+            for other_id, other_ang in incident_angles.get(vid, ()):
+                if other_id == edge_id:
+                    continue
+                diff = abs((out_ang - other_ang + math.pi) % (2 * math.pi) - math.pi)
+                if diff < min_diff:
+                    min_diff = diff
+            half_w = road_w * 0.5
+            tan_half = math.tan(max(0.24, min(math.pi * 0.48, min_diff * 0.5)))
+            return max(half_w + 3.0, (half_w + 2.0) / tan_half)
+
         # Pass 1: Road curbs/shoulders and smooth vertex endpoint caps
         for edge in graph.edges.values():
             if edge.from_node not in screen_pos or edge.to_node not in screen_pos:
@@ -385,23 +409,43 @@ class TrackRenderer:
             pygame.draw.circle(surface, shoulder, (int(sx1), int(sy1)), outer_w // 2)
             pygame.draw.circle(surface, shoulder, (int(sx2), int(sy2)), outer_w // 2)
 
-        # Pass 2: 4-lane textured road surfaces
+        # Pass 2: Seamless asphalt base across all segments & intersections (zero corner slivers)
         for edge in graph.edges.values():
             if edge.from_node not in screen_pos or edge.to_node not in screen_pos:
                 continue
             sx1, sy1 = screen_pos[edge.from_node]
             sx2, sy2 = screen_pos[edge.to_node]
-            rot_surf, _ = self._get_edge_road_surface(theme_name, edge, sx1, sy1, sx2, sy2)
-            mid_x = int((sx1 + sx2) * 0.5)
-            mid_y = int((sy1 + sy2) * 0.5)
-            surface.blit(rot_surf, rot_surf.get_rect(center=(mid_x, mid_y)).topleft)
+            road_w = SHORTCUT_ROAD_WIDTH if edge.isShortcut else MAIN_ROAD_WIDTH
+            pygame.draw.line(surface, asphalt_color, (sx1, sy1), (sx2, sy2), road_w)
+            pygame.draw.circle(surface, asphalt_color, (int(sx1), int(sy1)), road_w // 2)
+            pygame.draw.circle(surface, asphalt_color, (int(sx2), int(sy2)), road_w // 2)
 
-        # Pass 3: Paved intersection discs so 4-lane markings merge cleanly at junctions
-        for vid, (sx, sy) in screen_pos.items():
-            adj_edges = graph.adj.get(vid, [])
-            has_main = any(not e.isShortcut for e in adj_edges)
-            j_radius = (MAIN_ROAD_WIDTH // 2 - 2) if has_main else (SHORTCUT_ROAD_WIDTH // 2 - 2)
-            pygame.draw.circle(surface, asphalt_color, (int(sx), int(sy)), j_radius)
+        # Pass 3: Trimmed 4-lane textured road surfaces so strips never overlap at junctions
+        for edge in graph.edges.values():
+            if edge.from_node not in screen_pos or edge.to_node not in screen_pos:
+                continue
+            sx1, sy1 = screen_pos[edge.from_node]
+            sx2, sy2 = screen_pos[edge.to_node]
+            dx, dy = sx2 - sx1, sy2 - sy1
+            dist = math.hypot(dx, dy)
+            if dist <= 1.0:
+                continue
+            angle = math.atan2(dy, dx)
+            road_w = SHORTCUT_ROAD_WIDTH if edge.isShortcut else MAIN_ROAD_WIDTH
+            t1 = _end_trim(edge.from_node, edge.id, angle, road_w)
+            t2 = _end_trim(edge.to_node, edge.id, (angle + math.pi) % (2 * math.pi), road_w)
+            max_trim = dist * 0.42
+            t1 = min(t1, max_trim)
+            t2 = min(t2, max_trim)
+            inner_len = int(round(dist - t1 - t2))
+            if inner_len < 6:
+                continue
+            rot_surf = self._get_edge_road_surface(theme_name, edge, inner_len, angle)
+            ux, uy = dx / dist, dy / dist
+            center_dist = t1 + inner_len * 0.5
+            cx = int(round(sx1 + ux * center_dist))
+            cy = int(round(sy1 + uy * center_dist))
+            surface.blit(rot_surf, rot_surf.get_rect(center=(cx, cy)).topleft)
 
         # Pass 4: Dynamic status overlays, road props, and directional arrows
         for edge in graph.edges.values():
@@ -556,7 +600,7 @@ class TrackRenderer:
                 text_str = "NITRO"
 
             txt = self.small_font.render(text_str, False, (245, 245, 245))
-            extra_y = 14 if v.type == VertexType.FUEL_STATION else 4
+            extra_y = 20 if v.type == VertexType.FUEL_STATION else 4
             pill_y = pos[1] - radius - txt.get_height() - extra_y
             pill_rect = pygame.Rect(
                 pos[0] - txt.get_width() // 2 - 5,
